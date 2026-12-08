@@ -36,7 +36,7 @@ class SttRepository
                 return Result.failure(IllegalStateException("STT API key is not configured."))
             }
 
-            val api =
+            val api = try {
                 if (provider == SttProvider.Custom) {
                     if (customSttBaseUrl.isNullOrBlank()) {
                         return Result.failure(IllegalStateException("Custom STT base URL is not configured."))
@@ -45,6 +45,9 @@ class SttRepository
                 } else {
                     sttApiFactory.createForProvider(provider)
                 }
+            } catch (e: IllegalArgumentException) {
+                return Result.failure(IllegalArgumentException("Invalid STT server URL. Use http:// or https://.", e))
+            }
 
             return runTranscriptionWithRetry(
                 api = api,
