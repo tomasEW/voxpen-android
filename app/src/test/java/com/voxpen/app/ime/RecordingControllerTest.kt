@@ -70,7 +70,7 @@ class RecordingControllerTest {
     private val translationTargetLanguageFlow = MutableStateFlow<SttLanguage>(SttLanguage.English)
     private var fakeRecordedAudio: ByteArray = AudioSilenceDetectorTest.generateSineWave(durationMs = 500)
     private var isRecording = false
-    private val startRecording: () -> Unit = { isRecording = true }
+    private val startRecording: () -> Boolean = { isRecording = true; true }
     private val stopRecording: () -> ByteArray = {
         isRecording = false
         fakeRecordedAudio
