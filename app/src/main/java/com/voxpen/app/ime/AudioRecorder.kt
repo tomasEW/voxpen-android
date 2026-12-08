@@ -15,6 +15,7 @@ class AudioRecorder(private val context: Context) {
     private var audioRecord: AudioRecord? = null
     private var recordingThread: Thread? = null
     private var pcmOutput: ByteArrayOutputStream? = null
+    private var activeSession: java.util.concurrent.atomic.AtomicBoolean? = null
 
     @Volatile
     private var isRecording = false
@@ -46,9 +47,11 @@ class AudioRecorder(private val context: Context) {
             audioRecord = recorder
             pcmOutput = buffer
             isRecording = true
+            val running = java.util.concurrent.atomic.AtomicBoolean(true)
+            activeSession = running
             recordingThread = Thread {
                 val data = ByteArray(bufferSize)
-                while (isRecording) {
+                while (running.get()) {
                     val read = recorder.read(data, 0, data.size)
                     if (read > 0) {
                         synchronized(buffer) { buffer.write(data, 0, read) }
@@ -63,6 +66,8 @@ class AudioRecorder(private val context: Context) {
         } catch (e: Exception) {
             Timber.w(e, "AudioRecorder start failed")
             isRecording = false
+            activeSession?.set(false)
+            activeSession = null
             audioRecord = null
             pcmOutput = null
             recordingThread = null
@@ -99,6 +104,7 @@ class AudioRecorder(private val context: Context) {
         val output: ByteArrayOutputStream?
         synchronized(lock) {
             isRecording = false
+            activeSession?.set(false)
             recorder = audioRecord
             worker = recordingThread
             output = pcmOutput
@@ -120,6 +126,7 @@ class AudioRecorder(private val context: Context) {
                 audioRecord = null
                 recordingThread = null
                 pcmOutput = null
+                activeSession = null
             }
         }
         if (worker?.isAlive != true) runCatching { recorder?.release() }
