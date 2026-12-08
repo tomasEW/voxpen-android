@@ -11,6 +11,7 @@ import timber.log.Timber
 import java.io.ByteArrayOutputStream
 
 class AudioRecorder(private val context: Context) {
+    private val lock = Any()
     private var audioRecord: AudioRecord? = null
     private var recordingThread: Thread? = null
     private var pcmOutput: ByteArrayOutputStream? = null
@@ -18,63 +19,72 @@ class AudioRecorder(private val context: Context) {
     @Volatile
     private var isRecording = false
 
-    fun hasPermission(): Boolean {
-        return ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-    }
+    fun hasPermission(): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
 
-    @Suppress("ReturnCount")
-    fun startRecording(): Boolean {
-        if (!hasPermission()) {
-            Timber.w("RECORD_AUDIO permission not granted")
-            return false
+    /** Never replace a running recorder or its buffer. */
+    fun startRecording(): Boolean = synchronized(lock) {
+        if (audioRecord != null || recordingThread != null || isRecording) {
+            Timber.w("AudioRecorder already recording")
+            return@synchronized false
         }
-
+        if (!hasPermission()) return@synchronized false
         val bufferSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-        if (bufferSize == AudioRecord.ERROR_BAD_VALUE || bufferSize == AudioRecord.ERROR) {
-            Timber.e("Invalid buffer size: %d", bufferSize)
-            return false
+        if (bufferSize <= 0) {
+            Timber.e("Invalid recording buffer size: %d", bufferSize)
+            return@synchronized false
         }
-
-        val recorder = createAudioRecord(bufferSize) ?: return false
-        audioRecord = recorder
-
-        pcmOutput = ByteArrayOutputStream()
-        isRecording = true
-        recorder.startRecording()
-
-        recordingThread =
-            Thread {
-                val buffer = ByteArray(bufferSize)
+        val recorder = createAudioRecord(bufferSize) ?: return@synchronized false
+        val buffer = ByteArrayOutputStream()
+        try {
+            recorder.startRecording()
+            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                recorder.release()
+                return@synchronized false
+            }
+            audioRecord = recorder
+            pcmOutput = buffer
+            isRecording = true
+            recordingThread = Thread {
+                val data = ByteArray(bufferSize)
                 while (isRecording) {
-                    val bytesRead = recorder.read(buffer, 0, buffer.size)
-                    if (bytesRead > 0) {
-                        pcmOutput?.write(buffer, 0, bytesRead)
+                    val read = recorder.read(data, 0, data.size)
+                    if (read > 0) {
+                        synchronized(buffer) { buffer.write(data, 0, read) }
+                    } else if (read < 0) {
+                        Timber.w("AudioRecord read error: %d", read)
+                        break
                     }
                 }
             }.apply { start() }
-
-        Timber.d("Recording started")
-        return true
+            Timber.d("Recording started")
+            true
+        } catch (e: Exception) {
+            Timber.w(e, "AudioRecorder start failed")
+            isRecording = false
+            audioRecord = null
+            pcmOutput = null
+            recordingThread = null
+            runCatching { recorder.stop() }
+            runCatching { recorder.release() }
+            false
+        }
     }
 
     private fun createAudioRecord(bufferSize: Int): AudioRecord? {
-        val recorder =
-            try {
-                AudioRecord(
-                    MediaRecorder.AudioSource.MIC,
-                    SAMPLE_RATE,
-                    CHANNEL_CONFIG,
-                    AUDIO_FORMAT,
-                    bufferSize,
-                )
-            } catch (e: SecurityException) {
-                Timber.e(e, "SecurityException creating AudioRecord")
-                return null
-            }
-
+        val recorder = try {
+            AudioRecord(
+                MediaRecorder.AudioSource.MIC,
+                SAMPLE_RATE,
+                CHANNEL_CONFIG,
+                AUDIO_FORMAT,
+                bufferSize,
+            )
+        } catch (e: Exception) {
+            Timber.w(e, "AudioRecord initialization failed")
+            return null
+        }
         if (recorder.state != AudioRecord.STATE_INITIALIZED) {
             Timber.e("AudioRecord failed to initialize")
             recorder.release()
@@ -84,27 +94,41 @@ class AudioRecorder(private val context: Context) {
     }
 
     fun stopRecording(): ByteArray {
-        isRecording = false
-        val recorder = audioRecord
-        runCatching { recorder?.stop() }
-            .onFailure { Timber.w(it, "AudioRecord stop failed") }
-        recordingThread?.join(STOP_TIMEOUT_MS)
-        recordingThread = null
-
-        runCatching { recorder?.release() }
-            .onFailure { Timber.w(it, "AudioRecord release failed") }
-        audioRecord = null
-
-        val pcmData = pcmOutput?.toByteArray() ?: ByteArray(0)
-        pcmOutput?.close()
-        pcmOutput = null
-
-        Timber.d("Recording stopped, captured %d bytes", pcmData.size)
-        return pcmData
+        val recorder: AudioRecord?
+        val worker: Thread?
+        val output: ByteArrayOutputStream?
+        synchronized(lock) {
+            isRecording = false
+            recorder = audioRecord
+            worker = recordingThread
+            output = pcmOutput
+        }
+        runCatching { recorder?.stop() }.onFailure { Timber.w(it, "AudioRecord stop failed") }
+        worker?.join(STOP_TIMEOUT_MS)
+        if (worker?.isAlive == true) {
+            Timber.w("AudioRecord worker did not stop within timeout; dropping incomplete recording")
+            runCatching { recorder?.release() }
+            worker.join(STOP_TIMEOUT_MS)
+        }
+        val bytes = if (worker?.isAlive == true) {
+            ByteArray(0)
+        } else {
+            output?.let { synchronized(it) { it.toByteArray() } } ?: ByteArray(0)
+        }
+        synchronized(lock) {
+            if (audioRecord === recorder) {
+                audioRecord = null
+                recordingThread = null
+                pcmOutput = null
+            }
+        }
+        if (worker?.isAlive != true) runCatching { recorder?.release() }
+        Timber.d("Recording stopped, captured %d bytes", bytes.size)
+        return bytes
     }
 
     fun release() {
-        if (isRecording) stopRecording()
+        if (audioRecord != null || isRecording) stopRecording()
     }
 
     companion object {
