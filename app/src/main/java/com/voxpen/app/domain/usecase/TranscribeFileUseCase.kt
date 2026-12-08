@@ -184,11 +184,14 @@ class TranscribeFileUseCase
 
             val mergedText = TranscriptionTextJoiner.join(transcriptions, language)
 
-            val refinedText = if (!refinementApiKey.isNullOrBlank() && llmProvider != null && llmModel != null) {
+            val refinementConfigured =
+                llmProvider != null && llmModel != null &&
+                    (!refinementApiKey.isNullOrBlank() || llmProvider == LlmProvider.Custom)
+            val refinedText = if (refinementConfigured) {
                 refineTextUseCase(
                     text = mergedText,
                     language = language,
-                    apiKey = refinementApiKey,
+                    apiKey = refinementApiKey.orEmpty(),
                     model = llmModel,
                     vocabulary = vocabulary,
                     customPrompt = customPrompt,
