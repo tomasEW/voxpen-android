@@ -68,7 +68,9 @@ class RecordingController(
     private val _uiState = MutableStateFlow<ImeUiState>(ImeUiState.Idle)
     val uiState: StateFlow<ImeUiState> = _uiState.asStateFlow()
 
-    fun onStartRecording(startRecording: () -> Unit) {
+    fun onStartRecording(startRecording: () -> Boolean) {
+        if (_uiState.value == ImeUiState.Recording || _uiState.value == ImeUiState.Processing ||
+            _uiState.value is ImeUiState.Refining) return
         val proStatus = proStatusProvider()
         if (!proStatus.isPro && !usageLimiter.canUseVoiceInput()) {
             val remaining = usageLimiter.remainingVoiceInputs()
@@ -76,8 +78,20 @@ class RecordingController(
             return
         }
         _uiState.value = ImeUiState.Idle
-        startRecording()
-        _uiState.value = ImeUiState.Recording
+        val started = try {
+            startRecording()
+        } catch (e: Exception) {
+            Timber.w(e, "audio_recording_start_failed")
+            false
+        }
+        _uiState.value = if (started) ImeUiState.Recording else ImeUiState.Error("Unable to start microphone recording.")
+    }
+
+    /** Claim the stop before suspending to read preferences or dispatching recorder work. */
+    fun beginStopping(): Boolean {
+        if (_uiState.value != ImeUiState.Recording) return false
+        _uiState.value = ImeUiState.Processing
+        return true
     }
 
     fun resetForNewEditor() {
