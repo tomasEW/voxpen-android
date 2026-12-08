@@ -105,8 +105,8 @@ class LlmRepositoryTest {
                 customBaseUrl = server.url("/").toString(),
             )
             assertThat(result.isSuccess).isTrue()
-            // OkHttp trims trailing whitespace: "Bearer " arrives as "Bearer".
-            assertThat(server.takeRequest().getHeader("Authorization")).isEqualTo("Bearer")
+            // Keyless custom endpoints must receive no Authorization header at all.
+            assertThat(server.takeRequest().getHeader("Authorization")).isNull()
         }
 
     @Test
@@ -351,4 +351,29 @@ class LlmRepositoryTest {
             assertThat(body).contains("speech")
             assertThat(body).contains("literal speech")
         }
+    @Test
+    fun `dynamic token allowance grows for long dictation and stays bounded`() {
+        assertThat(LlmRepository.maxTokensFor("short")).isEqualTo(2048)
+        assertThat(LlmRepository.maxTokensFor("x".repeat(2000))).isEqualTo(5024)
+        assertThat(LlmRepository.maxTokensFor("x".repeat(100000))).isEqualTo(16384)
+    }
+
+    @Test
+    fun `clean output strips only outer speech wrapper`() {
+        assertThat(LlmRepository.cleanLlmOutput("<speech> Hello world </speech>")).isEqualTo("Hello world")
+        assertThat(LlmRepository.cleanLlmOutput("Please say <speech>hi</speech>")).isEqualTo("Please say <speech>hi</speech>")
+        assertThat(LlmRepository.cleanLlmOutput("  Plain text  ")).isEqualTo("Plain text")
+    }
+
+    @Test
+    fun `refinement sends dynamic token allowance`() = runTest {
+        enqueueSuccess("ok")
+        repository.refine(
+            "x".repeat(2000), SttLanguage.English, "key",
+            provider = LlmProvider.Custom,
+            customBaseUrl = server.url("/").toString(),
+        )
+        assertThat(server.takeRequest().body.readUtf8()).contains("\\"max_tokens\\":5024")
+    }
+
 }
