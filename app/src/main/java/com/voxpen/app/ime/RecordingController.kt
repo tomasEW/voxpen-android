@@ -195,6 +195,7 @@ class RecordingController(
     }
 
     private fun canUseRefinement(proStatus: ProStatus): Boolean = proStatus.isPro || usageLimiter.canUseRefinement()
+    fun failRecording(message: String) { _uiState.value = ImeUiState.Error(message) }
     fun dismiss() { _uiState.value = ImeUiState.Idle }
     fun destroy() { scope.cancel() }
 }
