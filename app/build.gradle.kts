@@ -25,8 +25,8 @@ android {
         applicationId = "com.voxpen.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "1.2.16"
+        versionCode = 25
+        versionName = "1.2.17"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     signingConfigs {
