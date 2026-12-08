@@ -46,7 +46,11 @@ class LlmRepository
                 return Result.failure(IllegalArgumentException("Text is empty"))
             }
 
-            val api = createApi(provider, customBaseUrl)
+            val api = try {
+                createApi(provider, customBaseUrl)
+            } catch (e: IllegalArgumentException) {
+                return Result.failure(IllegalArgumentException("Invalid LLM server URL. Use http:// or https://.", e))
+            }
             val basePrompt =
                 if (translationEnabled) {
                     TranslationPrompt.build(language, targetLanguage)
