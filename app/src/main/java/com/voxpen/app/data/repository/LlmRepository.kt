@@ -68,7 +68,7 @@ class LlmRepository
                             ChatMessage(role = "user", content = userContent),
                         ),
                     temperature = TEMPERATURE,
-                    maxTokens = MAX_TOKENS,
+                    maxTokens = maxTokensFor(text),
                     reasoningFormat = reasoningFormatFor(model),
                 )
 
@@ -104,7 +104,7 @@ class LlmRepository
                     model = model,
                     messages = listOf(ChatMessage(role = "user", content = userMessage)),
                     temperature = TEMPERATURE,
-                    maxTokens = MAX_TOKENS,
+                    maxTokens = maxTokensFor(userMessage),
                     reasoningFormat = reasoningFormatFor(model),
                 )
 
@@ -138,11 +138,13 @@ class LlmRepository
         ): Result<String> {
             repeat(MAX_ATTEMPTS) { attempt ->
                 try {
-                    val response = api.chatCompletion("Bearer $apiKey", request)
+                    // A blank key is valid for Custom endpoints. Do not send an empty Bearer token.
+                    val authHeader = if (apiKey.isNotBlank()) "Bearer $apiKey" else null
+                    val response = api.chatCompletion(authHeader, request)
                     val raw =
                         response.choices.firstOrNull()?.message?.content
                             ?: return Result.failure(IllegalStateException("LLM returned no response content."))
-                    return Result.success(stripThinkingTags(raw))
+                    return Result.success(cleanLlmOutput(raw))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -223,6 +225,7 @@ class LlmRepository
             private const val LLM_MODEL = "llama-3.3-70b-versatile"
             private const val TEMPERATURE = 0.3
             private const val MAX_TOKENS = 2048
+            private const val MAX_DYNAMIC_TOKENS = 16384
             private const val MAX_ATTEMPTS = 3
             private const val DEFAULT_RETRY_DELAY_MILLIS = 1_000L
             private const val MAX_RETRY_DELAY_MILLIS = 10_000L
@@ -245,6 +248,22 @@ class LlmRepository
                 } else {
                     null
                 }
+
+            /** Allow longer dictations to produce a complete response without increasing short-input cost. */
+            fun maxTokensFor(text: String): Int =
+                (text.length.toLong() * 2 + 1024).coerceIn(MAX_TOKENS.toLong(), MAX_DYNAMIC_TOKENS.toLong()).toInt()
+
+            /** Remove only a complete outer speech wrapper, never embedded quoted speech tags. */
+            fun stripOuterSpeechTags(text: String): String {
+                val trimmed = text.trim()
+                return if (trimmed.startsWith("<speech>") && trimmed.endsWith("</speech>")) {
+                    trimmed.removePrefix("<speech>").removeSuffix("</speech>").trim()
+                } else {
+                    trimmed
+                }
+            }
+
+            fun cleanLlmOutput(text: String): String = stripOuterSpeechTags(stripThinkingTags(text))
 
             /** Strips `<think>…</think>` blocks from LLM output (safety net for custom models). */
             fun stripThinkingTags(text: String): String =
