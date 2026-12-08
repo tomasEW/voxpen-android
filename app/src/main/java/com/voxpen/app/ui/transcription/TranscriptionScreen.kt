@@ -76,6 +76,9 @@ fun TranscriptionScreenContent(
             ActivityResultContracts.GetContent(),
         ) { uri ->
             uri ?: return@rememberLauncherForActivityResult
+            // Query the live ViewModel state when the activity result arrives,
+            // rather than relying on a potentially stale Compose snapshot.
+            if (viewModel.uiState.value.isTranscribing) return@rememberLauncherForActivityResult
             val fileName = uri.lastPathSegment?.substringAfterLast('/') ?: "audio"
             viewModel.transcribeFile(
                 fileName = fileName,
