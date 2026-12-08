@@ -95,7 +95,7 @@ class TranscriptionViewModel
                                 null
                             }
                         val llmProvider = preferencesManager.llmProviderFlow.first()
-                        val llmApiKey = apiKeyManager.getApiKey(llmProvider) ?: apiKeyManager.getGroqApiKey()
+                        val llmApiKey = apiKeyManager.getApiKey(llmProvider)
                         val llmModel =
                             if (llmProvider == LlmProvider.Custom) {
                                 preferencesManager.customLlmModelFlow.first().ifBlank { preferencesManager.llmModelFlow.first() }
@@ -185,7 +185,7 @@ class TranscriptionViewModel
                         null
                     }
                 val apiKey = apiKeyManager.getSttApiKey(provider)
-                if (apiKey.isNullOrBlank()) {
+                if (apiKey.isNullOrBlank() && provider != SttProvider.Custom) {
                     _uiState.update {
                         it.copy(retryingId = null, error = "API key not configured")
                     }
@@ -194,7 +194,7 @@ class TranscriptionViewModel
                 val result =
                     retryTranscriptionUseCase(
                         id = id,
-                        apiKey = apiKey,
+                        apiKey = apiKey.orEmpty(),
                         provider = provider,
                         model = model,
                         customSttBaseUrl = customSttBaseUrl,
